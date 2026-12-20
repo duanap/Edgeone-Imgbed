@@ -95,7 +95,7 @@ pnpm test            # Vitest 单元测试（含 SigV4 官方向量、KV 集成�
     API 地址：https://你的域名/api/upload/picgo
     请求方式：POST
     自定义请求头：Authorization: Basic base64("api:你的PICGO_TOKEN")
-    JSON 路径：result[0]
+    JSON 路径：result.0（已验证 picgo-plugin-web-uploader 1.1.1；插件不识别 result[0]）
 
 ------------------------------------------------------------------------
 
