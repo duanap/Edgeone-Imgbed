@@ -84,3 +84,12 @@ export function secureBearer(request, secret) {
   for (let i = 0; i < expected.length; i++) delta |= supplied.charCodeAt(i) ^ expected.charCodeAt(i)
   return delta === 0
 }
+
+export function imageSignature(buffer, mime) {
+  if (buffer.length < 12) return false
+  if (mime === 'image/jpeg') return buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255
+  if (mime === 'image/png') return [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => buffer[i] === b)
+  const ascii = (n, len) => String.fromCharCode(...buffer.subarray(n, n + len))
+  if (mime === 'image/gif') return ['GIF87a', 'GIF89a'].includes(ascii(0, 6))
+  return mime === 'image/webp' && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP'
+}

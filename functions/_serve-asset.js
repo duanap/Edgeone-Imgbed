@@ -1,4 +1,4 @@
-import { assetPrefix, maxAssetBytes, parseAssetPath, primaryUrl, selectManagedAsset, usePrivateCnbApi } from './_assets.js'
+import { assetPrefix, imageSignature, maxAssetBytes, parseAssetPath, primaryUrl, selectManagedAsset, usePrivateCnbApi } from './_assets.js'
 
 import { backupKey, readPolicy } from './image-records/_managed.js'
 
@@ -7,20 +7,11 @@ const statuses = new Set([404, 408, 429, 500, 502, 503, 504])
 const healthyPrimary = { failures: 0, since: 0, retryAt: 0, successes: 0, probing: false }
 const allowedMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-function imageSignature(buffer, mime) {
-  if (buffer.length < 12) return false
-  if (mime === 'image/jpeg') return buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255
-  if (mime === 'image/png') return [137, 80, 78, 71, 13, 10, 26, 10].every((b, i) => buffer[i] === b)
-  const ascii = (n, len) => String.fromCharCode(...buffer.subarray(n, n + len))
-  if (mime === 'image/gif') return ['GIF87a', 'GIF89a'].includes(ascii(0, 6))
-  return mime === 'image/webp' && ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP'
-}
-
 async function fetchAsset(fetcher, uri, item, signal, secret, allowMissingFallback = true) {
   let response
   try {
     response = await fetcher(uri, {
-      signal, redirect: secret ? 'manual' : 'follow',
+      signal, redirect: (secret || !allowMissingFallback) ? 'manual' : 'follow',
       headers: secret ? { Authorization: 'Bearer ' + secret } : undefined,
     })
     if (response.status !== 200) {
@@ -105,7 +96,7 @@ function recordPrimaryResult(circuit, result, now, probe) {
 }
 
 export async function serveAsset({ request, env, kv, cache, waitUntil, fetcher = fetch, now = Date.now,
-  circuit = healthyPrimary, primaryTimeoutMs = 1500, backupTimeoutMs = 12_000 }) {
+  circuit = healthyPrimary, primaryTimeoutMs = 1500, cloudPrimaryTimeoutMs = 3500, backupTimeoutMs = 12_000 }) {
   const url = new URL(request.url)
   const parsed = parseAssetPath(url.pathname)
   if (!parsed) return failed(404)
@@ -122,9 +113,21 @@ export async function serveAsset({ request, env, kv, cache, waitUntil, fetcher =
   if (!Number.isSafeInteger(item.bytes) || item.bytes < 1 || item.bytes > maxAssetBytes ||
       !/^[a-f0-9]{64}$/.test(item.sha256)) return failed(503)
   const privateApi = usePrivateCnbApi(env)
-  const readToken = privateApi ? env.CNB_READ_TOKEN : undefined
-  if (privateApi && (typeof readToken !== 'string' || !/^[!-~]{32,512}$/.test(readToken))) return failed(503)
-  const primary = primaryUrl(env.SLUG_IMG, item.source, privateApi)
+  const viaCloud = privateApi && env.CNB_PRIVATE_ORIGIN_TRANSPORT === 'cloud'
+  const readToken = privateApi && !viaCloud ? env.CNB_READ_TOKEN : undefined
+  if (privateApi && !viaCloud && (typeof readToken !== 'string' || !/^[!-~]{32,512}$/.test(readToken))) return failed(503)
+  let primary = primaryUrl(env.SLUG_IMG, item.source, privateApi)
+  if (viaCloud) {
+    // Cloud needs no token in Edge; pin the explicit canonical site and never use a caller-provided origin.
+    try {
+      const site = new URL(env.CNB_BRIDGE_ORIGIN)
+      if (site.protocol !== 'https:' || site.port || site.username || site.password || site.search ||
+          site.hash || site.pathname !== '/' || site.origin !== url.origin) return failed(503)
+      const origin = new URL('/api/private-cnb-origin', site)
+      origin.searchParams.set('image', parsed.path)
+      primary = origin.href
+    } catch { return failed(503) }
+  }
   if (privateApi && !primary) return failed(503)
   const etag = '"sha256-' + item.sha256 + '"'
   const headers = {
@@ -133,7 +136,7 @@ export async function serveAsset({ request, env, kv, cache, waitUntil, fetcher =
     'x-content-type-options': 'nosniff',
   }
   // Query strings do not alter content. Digest versions the internal lookup.
-  const cacheKey = new Request(url.origin + parsed.path + '?verified-sha256=' + item.sha256 + (privateApi ? '&origin=private-api' : ''))
+  const cacheKey = new Request(url.origin + parsed.path + '?verified-sha256=' + item.sha256 + (viaCloud ? '&origin=private-api-cloud' : privateApi ? '&origin=private-api' : ''))
   const deliver = (body) => {
     const tags = (request.headers.get('if-none-match') || '').split(',').map((tag) => tag.trim().replace(/^W\//, ''))
     if (tags.includes(etag) || tags.includes('*')) {
@@ -164,7 +167,7 @@ export async function serveAsset({ request, env, kv, cache, waitUntil, fetcher =
   if (mode !== 'backup' && primary && (mode === 'primary' || canProbe)) {
     if (probe) circuit.probing = true
     try {
-      result = await fetchAssetBeforeDeadline(fetcher, primary, item, primaryTimeoutMs, readToken, !privateApi)
+      result = await fetchAssetBeforeDeadline(fetcher, primary, item, viaCloud ? cloudPrimaryTimeoutMs : primaryTimeoutMs, readToken, !privateApi)
       if (mode === 'auto') recordPrimaryResult(circuit, result, time, probe)
       if (result.bytes) source = 'cnb'
     } finally { if (probe) circuit.probing = false }

@@ -39,3 +39,9 @@
 护栏失败就停止上传。它不读取 dotenv 文件内容，不打印凭据值；已知的 CNB、会话和备份相关变量一旦作为非空字面值进入编译产物（包括可读源码映射），就会被阻止。该检查不是通用秘密扫描，仍然不要把真实凭据拉到本地或传给客户端。可运行 `node --test scripts/check-deploy-artifact.test.mjs` 独立复验。
 
 只读固定路径样本的验收仍由 平台控制台中的对应隔离部署记录 单独记录，不能由构建护栏替代。
+
+## Optional private-CNB Cloud transport (local integration)
+
+The default direct private mode is unchanged. The optional `CNB_PRIVATE_ORIGIN_TRANSPORT=cloud` mode applies only to `private-api` and requires an explicitly pinned canonical HTTPS application origin plus a separately approved CNB repository. Use Cloud runtime-only variables for the scope-limited CNB read token and separate random 32-byte lookup secret, encoded as lowercase hex. Edge gets the SHA-256 fingerprint of that 64-character text, not the secret. Never put raw values in build artifacts, command arguments or logs; both keys are checked by the artifact guard. Keep configuration isolated to the authorised stage while evaluating it.
+
+Cloud accepts only canonical app image paths. It verifies that the resource is public and current through the protected Edge KV lookup before and after reading bounded, digest-verified image bytes. No redirects, client-provided repo/origin, or provider locations in responses. An authority error, private/deleted image, or CNB 404 cannot reach the backup. Genuine source availability or integrity errors may fall back only to an acknowledged same-digest copy. CDN/client URLs, ETags and rollback remain unchanged. KV is still eventually consistent; checks cannot revoke already-cached client bytes or guarantee global instant propagation. Do not enable before confirming the cross-function HTTP path, scoped runtime secret setup, private-source read, synthetic upload/one-object cleanup and proof of real backup on the isolated stage. The stable Preview origin for this feature and platform limits require independent verification.

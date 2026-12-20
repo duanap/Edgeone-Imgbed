@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import express from 'express'
 import multer from 'multer'
 import { reply } from './_reply'
+import { privateCloudOrigin } from '../../functions/_private-cnb-origin.js'
 import { canUseCatalog, registerUpload, CatalogConflict, CatalogInput, protectedCatalogTarget, type ManagedFile } from './_catalog'
 import {
   uploadToCnb,
@@ -166,6 +167,31 @@ app.use((req, res, next) => {
 
 app.get('/', (req, res) => {
   res.json({ message: 'Hello from Express on Node Functions!' })
+})
+
+// Optional Cloud-only primary origin for catalogued public images.
+app.get('/private-cnb-origin', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+}, rateLimiter(600, 60000), async (req, res) => {
+  if (req.method !== 'GET') return res.status(405).end()
+  if (process.env.CNB_ASSET_READ_MODE !== 'private-api' || process.env.CNB_PRIVATE_ORIGIN_TRANSPORT !== 'cloud') {
+    return res.set('Cache-Control', 'no-store').status(404).end()
+  }
+  const site = process.env.CNB_BRIDGE_ORIGIN
+  try {
+    const url = new URL('/api/private-cnb-origin', site)
+    // Keep only query text; Host/forwarded headers are never used as trusted configuration.
+    url.search = new URL(req.url, site).search
+    const answer = await privateCloudOrigin(new Request(url), {
+      site, approvedSlug: process.env.CNB_BRIDGE_APPROVED_SLUG, runtimeSlug: process.env.SLUG_IMG,
+      token: process.env.CNB_READ_TOKEN, lookupSecret: process.env.CNB_BRIDGE_LOOKUP_SECRET,
+    })
+    for (const [name, value] of answer.headers) res.set(name, value)
+    res.status(answer.status)
+    if (answer.body) return res.end(Buffer.from(await answer.arrayBuffer()))
+    return res.end()
+  } catch { return res.set('Cache-Control', 'no-store').status(403).end() }
 })
 
 // 前端免登录判定：未设 SITE_PASSWORD 时 passwordEnabled=false，路由守卫自动放行

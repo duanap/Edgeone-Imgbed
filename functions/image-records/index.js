@@ -30,7 +30,8 @@ import {
   buildStorageBreakdown,
 } from './_lib.js'
 import { assetId, primaryPath, reservedProviderObject, usePrivateCnbApi } from '../_assets.js'
-import { backupRequest, manageBackupRequest, registryRequest } from './_managed.js'
+import { backupRequest, manageBackupRequest, readPolicy, registryRequest } from './_managed.js'
+import { privateLookup } from '../_private-cnb-origin.js'
 
 // 每条记录落盘的最简形状（拒绝非法/多余字段，宽高在此持久化）
 // 字段长度上限：索引条目直接包含这些字段，超长值会把索引推入分片膨胀
@@ -105,6 +106,13 @@ export async function onRequest({ request, env }) {
   try {
     const url = new URL(request.url)
     const kv = globalThis.IMG_RECORDS_KV ?? env?.IMG_RECORDS_KV
+    if (url.searchParams.get('private-origin-lookup') === '1') {
+      if (!usePrivateCnbApi(env) || env.CNB_PRIVATE_ORIGIN_TRANSPORT !== 'cloud') {
+        return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+      }
+      return await privateLookup(request, kv, env.CNB_BRIDGE_LOOKUP_FINGERPRINT,
+        async () => (await readPolicy(env, kv)) !== 'backup')
+    }
     if (url.searchParams.get('registry') === '1') return await registryRequest(request, env, kv, upsertRecord)
     if (url.searchParams.get('backup-sync') === '1') return await backupRequest(request, env, kv)
     if (url.searchParams.get('backup-admin') === '1') {

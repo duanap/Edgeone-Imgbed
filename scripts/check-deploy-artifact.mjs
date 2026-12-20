@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 const secretKeys = [
   'ADMIN_PASSWORD', 'AUTH_SECRET', 'BACKUP_ORIGIN_SECRET', 'BACKUP_SYNC_SECRET',
-  'CNB_READ_TOKEN', 'IMAGE_REGISTRY_SECRET', 'PICGO_TOKEN', 'SITE_PASSWORD', 'TOKEN_IMG',
+  'CNB_BRIDGE_LOOKUP_SECRET', 'CNB_READ_TOKEN', 'IMAGE_REGISTRY_SECRET', 'PICGO_TOKEN', 'SITE_PASSWORD', 'TOKEN_IMG',
 ]
 const inlineSecret = new RegExp(
   '(?:^|[\\s{,;])(?:["\x27]?)(' + secretKeys.join('|') + ')' +
