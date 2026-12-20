@@ -133,3 +133,7 @@ pnpm test            # Vitest 单元测试（含 SigV4 官方向量、KV 集成�
 ---
 
 如果这个项目对你有帮助，欢迎在 GitHub 上点一个 ⭐ 支持作者！
+
+## 本地二次开发
+
+本分支新增默认关闭的 CNB 永久链接、边缘主备读取和可独立运行的 Python/SQLite 备份。配置、验证、限制与回滚见 [图床验证、部署与回滚](docs/production-readiness.md) 和 [中文更新日志](CHANGELOG.md)。旧链路保持兼容，不因克隆或构建而绑定任何生产域名。

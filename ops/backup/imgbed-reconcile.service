@@ -1,0 +1,21 @@
+[Unit]
+Description=Imgbed full reconciliation and metadata snapshot
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=imgbed
+Group=imgbed
+UMask=0027
+EnvironmentFile=/etc/imgbed/backup.env
+ExecStart=/usr/bin/python3 /opt/edgeone-imgbed/ops/backup/sync.py reconcile
+ExecStart=/usr/bin/python3 /opt/edgeone-imgbed/ops/backup/sync.py snapshot
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/imgbed-backup
+MemoryMax=64M
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1800s

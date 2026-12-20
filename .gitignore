@@ -13,6 +13,13 @@ dist
 dist-ssr
 coverage
 *.local
+.env
+.env.*
+!.env.example
+__pycache__/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 dev-data
 
 /cypress/videos/
@@ -29,3 +36,6 @@ dev-data
 *.sw?
 
 *.tsbuildinfo
+
+# Local Makers route/build/link configuration; never stage it.
+.edgeone/

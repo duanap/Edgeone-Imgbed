@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import express from 'express'
 import multer from 'multer'
 import { reply } from './_reply'
+import { canUseCatalog, registerUpload, CatalogConflict, CatalogInput, protectedCatalogTarget, type ManagedFile } from './_catalog'
 import {
   uploadToCnb,
   createProxyHandler,
@@ -37,7 +38,7 @@ import { authMiddleware, rateLimiter, sharedRateLimiter, sharedLimiter, getClien
 const upload = multer({
   limits: {
     fileSize: MAX_UPLOAD_MB * 1024 * 1024, // 单文件上限（默认 25MB，MAX_UPLOAD_MB 可调）
-    files: 2, // 最多 2 个文件（主图 + 缩略图）
+    files: 3, // 主图 + 缩略图 + 可选原图
   },
   fileFilter: (req, file, cb) => {
     // 只允许图片类型
@@ -82,9 +83,12 @@ app.use(securityHeaders)
 // 返回统一 { url, assets }；S3 的 assets.path 为带标记路径（s3-{id}/{key}），与 CNB 的 assets.path 同构
 // 配置了空间配额的桶：服务端强制校验（已用 + 本次 > 配额 → 拒绝上传）
 // S3 key 由服务端加唯一前缀：客户端文件名仅清洗不去重，裸用会同名互相覆盖且叠加 immutable 缓存
-async function uploadOneImage(buffer: Buffer, fileName: string, contentType: string, requestedStorage?: string) {
+async function uploadOneImage(buffer: Buffer, fileName: string, contentType: string, requestedStorage?: string, managedUpload = false) {
   const backend = await getActiveBackend(requestedStorage)
   if (backend.kind === 'cnb') {
+    if (process.env.CNB_ASSET_READ_MODE === 'private-api' && !managedUpload) {
+      throw new CatalogInput('专用私仓必须通过永久链接登记上传')
+    }
     const result = await uploadToCnb({ fileBuffer: buffer, fileName })
     return { url: buildPublicUrl(result.url), assets: result.assets }
   }
@@ -129,8 +133,10 @@ app.use((req, res, next) => {
       if (!/\.(jpg|jpeg|png|gif|webp)$/i.test(urlPath)) {
         return res.status(403).json({ error: 'Forbidden file type' })
       }
+      if (protectedCatalogTarget(urlPath)) return res.status(404).end()
       const parsed = parseStoragePath(urlPath)
       if (parsed.storage === 'cnb') {
+        if (process.env.CNB_ASSET_READ_MODE === 'private-api') return res.status(404).end()
         const cnbBaseUrl = getCnbBaseUrl()
         if (!cnbBaseUrl) {
           return res.status(503).json({ error: 'CNB storage is not configured' })
@@ -197,6 +203,7 @@ app.post(
   upload.fields([
     { name: 'file', maxCount: 1 },
     { name: 'thumbnail', maxCount: 1 },
+    { name: 'original', maxCount: 1 },
   ]),
   async (req: any, res: any) => {
     try {
@@ -229,6 +236,23 @@ app.post(
       // 上传目标：multipart 的 storage 文本字段（顶栏下拉本机选择）；缺省走全局默认
       const requestedStorage = typeof req.body?.storage === 'string' ? req.body.storage : undefined
 
+      const backend = await getActiveBackend(requestedStorage)
+      if (canUseCatalog(backend.kind)) {
+        const group: ManagedFile[] = [{ kind: 'i', file: mainFile }]
+        if (thumbnailFile) group.push({ kind: 't', file: thumbnailFile })
+        const original = files.original?.[0]
+        if (original) {
+          original.originalname = sanitizeFilename(fixMulterFilename(original.originalname))
+          group.push({ kind: 'o', file: original })
+        }
+        const result = await registerUpload({
+          files: group, backend: 'cnb', requestKey: req.get('idempotency-key'),
+          name: String(req.body?.recordName ?? ''),
+          width: Number(req.body?.width), height: Number(req.body?.height),
+        }, (file, target) => uploadOneImage(file.buffer, file.originalname, file.mimetype, target, true))
+        return res.json(reply(0, '上传成功', { ...result, hasThumbnail: !!thumbnailFile, maxUploadMb: 5 }))
+      }
+      if (files.original?.length) return res.status(400).json(reply(1, '请按兼容模式分别上传原图', null))
       // 上传主图（按目标后端路由）
       const main = await uploadOneImage(mainFile.buffer, mainFile.originalname, mainFile.mimetype, requestedStorage)
 
@@ -253,6 +277,8 @@ app.post(
         }),
       )
     } catch (err: any) {
+      if (err instanceof CatalogInput) return res.status(400).json(reply(1, err.message, null))
+      if (err instanceof CatalogConflict) return res.status(409).json(reply(1, err.message, null))
       // 具体原因直达前端（S3 驱动错误信息已做脱敏），便于多存储场景在线诊断
       console.error('上传失败:', err?.message)
       res.status(500).json(reply(1, `上传失败：${err?.message || '请稍后重试'}`, null))
@@ -313,11 +339,18 @@ app.post(
 
       file.originalname = sanitizeFilename(fixMulterFilename(file.originalname))
 
-      const main = await uploadOneImage(file.buffer, file.originalname, file.mimetype)
+      const backend = await getActiveBackend()
+      const main = canUseCatalog(backend.kind)
+        ? await registerUpload({ files: [{ kind: 'i', file }], backend: 'cnb', requestKey: req.get('idempotency-key') },
+          (asset, target) => uploadOneImage(asset.buffer, asset.originalname, asset.mimetype, target, true))
+        : await uploadOneImage(file.buffer, file.originalname, file.mimetype)
 
       // PicGo 期望 { success: true, result: [url] } 格式
       return res.json({ success: true, result: [main.url] })
     } catch (err: any) {
+      if (err instanceof CatalogInput || err instanceof CatalogConflict) {
+        return res.status(err instanceof CatalogInput ? 400 : 409).json({ success: false, message: err.message })
+      }
       console.error('PicGo 上传失败:', err?.message)
       res.status(500).json({ success: false, message: `上传失败：${err?.message || '请稍后重试'}` })
     }
@@ -340,6 +373,7 @@ app.get('/config', authMiddleware, async (_req: any, res: any) => {
     cnbBucket: process.env.SLUG_IMG || '',
     passwordEnabled: !!process.env.SITE_PASSWORD,
     maxUploadMb: MAX_UPLOAD_MB,
+    permanentCnb: canUseCatalog('cnb'),
     active,
     // 按桶累计上传统计（记录派生）；配额随 storages 下发（非密钥）
     stats,
@@ -465,7 +499,10 @@ app.post(
     if (urls.length + paths.length > 50) {
       return res.status(400).json(reply(1, '单次最多删除 50 个文件', null))
     }
-    const result = await deleteAcrossStorages(urls, paths)
+    if ([...urls, ...paths].some(protectedCatalogTarget)) {
+    return res.status(409).json(reply(1, '永久链接对象只能通过保留删除标记的流程处理', null))
+  }
+  const result = await deleteAcrossStorages(urls, paths)
     res.json(reply(0, '处理完成', result))
   },
 )
@@ -483,6 +520,9 @@ app.post('/file/delete-internal', async (req: any, res: any) => {
   }
   if (urls.length + paths.length > 100) {
     return res.status(400).json(reply(1, '单次最多删除 100 个文件', null))
+  }
+  if ([...urls, ...paths].some(protectedCatalogTarget)) {
+    return res.status(409).json(reply(1, '永久链接对象只能通过保留删除标记的流程处理', null))
   }
   const result = await deleteAcrossStorages(urls, paths)
   res.json(reply(0, '处理完成', result))

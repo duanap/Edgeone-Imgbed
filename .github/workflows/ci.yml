@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feat/cnb-redundant-image-storage]
   pull_request:
 
 jobs:
@@ -29,8 +29,24 @@ jobs:
       - name: Type check
         run: pnpm run type-check
 
+      - name: Type check server
+        run: pnpm run type-check:node
+
+      - name: Python backup smoke tests
+        run: python3 -m unittest discover -s ops/backup -p 'test_*.py'
+
       - name: Unit tests
         run: pnpm test
 
       - name: Build
         run: pnpm run build-only
+
+      - name: Release artifact guard
+        run: |
+          node --test scripts/check-deploy-artifact.test.mjs
+          node scripts/check-deploy-artifact.mjs dist
+
+      - name: Local HTTP disaster drills
+        run: |
+          node scripts/local-disaster-drill.mjs
+          node scripts/local-disaster-drill.mjs --private-cnb

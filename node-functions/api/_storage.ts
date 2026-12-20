@@ -298,10 +298,13 @@ export async function deleteAcrossStorages(urls: string[], paths: string[]): Pro
 
   // CNB 组：既有批量删除（内部已并发）
   if (cnbPaths.length > 0) {
-    const r = await deleteFromCnb([], cnbPaths)
-    outcome.ok.push(...r.ok)
-    outcome.failed.push(...r.failed)
-    outcome.skipped += r.skipped
+    if (process.env.CNB_ASSET_READ_MODE === 'private-api') outcome.failed.push(...cnbPaths)
+    else {
+      const r = await deleteFromCnb([], cnbPaths)
+      outcome.ok.push(...r.ok)
+      outcome.failed.push(...r.failed)
+      outcome.skipped += r.skipped
+    }
   }
 
   // S3 组：按桶并发，桶内 50 一批

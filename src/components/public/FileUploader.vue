@@ -362,6 +362,7 @@ interface UploadTask {
   thumbnailHeight: number
   thumbnailSize: number
   /** 压缩产物 SHA-256（秒传查重 key），hashBlob 失败时为 null */
+  requestKey?: string
   contentHash: string | null
   errorMsg: string
 }
@@ -370,6 +371,8 @@ interface UploadResponse {
   code: number
   msg?: string
   data: {
+    recordId?: string
+    originalUrl?: string
     url: string
     thumbnailUrl?: string
     assets?: {
@@ -406,7 +409,7 @@ const emit = defineEmits<{
 }>()
 
 const { settings } = useUploadSettings()
-const { maxUploadMb } = useSiteConfig()
+const { maxUploadMb, permanentCnb } = useSiteConfig()
 const { effectiveId, storages } = useBucket()
 // 分桶累计统计（配额前置校验用；服务端在上传接口仍会强制校验）
 const { stats: liveStats } = useGlobalStats()
@@ -1004,6 +1007,14 @@ async function uploadSingle(t: UploadTask): Promise<void> {
     formData.append('file', t.file)
     // 本机上传目标（顶栏下拉选择；服务端校验存在性，缺省走站点默认）
     formData.append('storage', effectiveId.value)
+    const durable = permanentCnb.value && effectiveId.value === 'cnb'
+    if (durable) {
+      t.requestKey ??= crypto.randomUUID()
+      formData.append('recordName', t.rawName)
+      formData.append('width', String(t.width ?? ''))
+      formData.append('height', String(t.height ?? ''))
+      if (t.originalFile) formData.append('original', t.originalFile)
+    }
     // 配额前置校验：当前桶设了空间且累计将超 → 直接标记失败（服务端在上传接口仍会强制校验兜底）
     const quota = storages.value.find((s) => s.id === effectiveId.value)?.quotaBytes ?? null
     if (quota) {
@@ -1032,11 +1043,11 @@ async function uploadSingle(t: UploadTask): Promise<void> {
     }
 
     const { data } = await axios.post<UploadResponse>('/upload/img', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+      headers: { 'Content-Type': 'multipart/form-data', ...(durable ? { 'Idempotency-Key': t.requestKey } : {}) },
       onUploadProgress: (e: AxiosProgressEvent) => {
         if (e.total) {
           // 双份上传时第一段占 70% 进度，第二段（原图）占 30%
-          const ratio = t.originalFile ? 0.7 : 1
+          const ratio = t.originalFile && !durable ? 0.7 : 1
           t.progress = Math.round((e.loaded / e.total) * 100 * ratio)
         }
       },
@@ -1048,9 +1059,9 @@ async function uploadSingle(t: UploadTask): Promise<void> {
     }
 
     // 双份共存：压缩 WebP 上传成功后，追加上传原图；原图失败时降级仅保留 WebP 并提示用户
-    let originalUrl: string | undefined
-    let originalSize: number | undefined
-    if (t.originalFile) {
+    let originalUrl = data.data.originalUrl || undefined
+    let originalSize = originalUrl ? t.originalFile?.size : undefined
+    if (t.originalFile && !data.data.recordId) {
       try {
         const origForm = new FormData()
         origForm.append('file', t.originalFile)
@@ -1075,7 +1086,7 @@ async function uploadSingle(t: UploadTask): Promise<void> {
     t.progress = 100
 
     const thumbnailUrl = data.data.thumbnailUrl || ''
-    const recordId = crypto.randomUUID()
+    const recordId = data.data.recordId || crypto.randomUUID()
     const uploadInfo: UploadInfo = {
       url: data.data.url,
       urlOriginal: toCnbUrl(data.data?.assets?.path),
@@ -1115,7 +1126,7 @@ async function uploadSingle(t: UploadTask): Promise<void> {
 
     // 落库改为批量：上传成功先入队列，startUpload 批次结束后一次 POST /image-records
     // { records: [...] }（50 条/批），请求数从 N 降到 N/50，也不再逐张触发 KV 限流
-    recordQueue.push({
+    if (!data.data.recordId) recordQueue.push({
       id: recordId,
       name: t.rawName,
       url: data.data.url,

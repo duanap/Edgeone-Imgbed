@@ -89,6 +89,7 @@ const menu = computed(() => [
     badge: trashBadge.value,
   },
   { label: '孤儿清理', icon: SearchCode, to: '/orphan', active: route.name === 'orphan' },
+  { label: '备份与容灾', icon: Archive, to: '/backup', active: route.name === 'backup' },
   { label: '我的设置', icon: Settings, to: '/settings', active: route.name === 'settings' },
 ])
 

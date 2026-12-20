@@ -13,6 +13,7 @@ const DEFAULT_MAX_UPLOAD_MB = 25
 const bucket = ref('')
 const passwordEnabled = ref<boolean | null>(null) // null = 未知（探测中/失败）
 const maxUploadMb = ref(DEFAULT_MAX_UPLOAD_MB)
+const permanentCnb = ref(false)
 let fetched = false
 
 export function useSiteConfig() {
@@ -35,6 +36,7 @@ export function useSiteConfig() {
       const { data } = await axios.get('/config')
       if (data?.code === 0) {
         bucket.value = data.data?.bucket || ''
+        permanentCnb.value = data.data?.permanentCnb === true
         if (typeof data.data?.passwordEnabled === 'boolean') {
           passwordEnabled.value = data.data.passwordEnabled
         }
@@ -47,5 +49,5 @@ export function useSiteConfig() {
     }
   }
 
-  return { bucket, passwordEnabled, maxUploadMb, load, loadFull }
+  return { bucket, passwordEnabled, maxUploadMb, permanentCnb, load, loadFull }
 }

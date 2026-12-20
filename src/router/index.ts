@@ -29,6 +29,11 @@ const router = createRouter({
     },
     // 孤儿文件扫描与清理
     {
+      path: '/backup',
+      name: 'backup',
+      component: () => import('../views/BackupView.vue'),
+    },
+    {
       path: '/orphan',
       name: 'orphan',
       component: () => import('../views/OrphanCleanupView.vue'),

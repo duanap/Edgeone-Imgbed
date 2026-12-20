@@ -1,0 +1,14 @@
+# Scoped location inside the NEW dedicated HTTPS origin server only.
+# Add a root/admin-readable private include that returns 403 unless
+# the exact Authorization header is the configured Bearer credential.
+# Do not insert the real secret in this template or Git.
+location ~ ^/backup/(?<asset_segment>[ito]/20[0-9]{2}/(?:0[1-9]|1[0-2])/p_[a-f0-9]{32}\.(?:jpg|png|gif|webp))$ {
+    include /etc/nginx/imgbed-private/authorize-origin.conf;
+    limit_except GET { deny all; } # nginx implicitly includes HEAD with GET
+    alias /srv/imgbed-backup/images/$asset_segment;
+    disable_symlinks on;
+    autoindex off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Cache-Control "private, no-store" always;
+}
+location / { return 404; }

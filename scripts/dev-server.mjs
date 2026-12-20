@@ -89,6 +89,7 @@ const vite = await createViteServer({
 })
 
 const nodeApp = (await vite.ssrLoadModule('/node-functions/api/[[default]].ts')).default
+const assetOnRequest = (await vite.ssrLoadModule('/functions/_asset-entry.js')).onRequest
 const edgeOnRequest = (await vite.ssrLoadModule('/functions/image-records/index.js')).onRequest
 console.log('[dev] node-functions Express 应用 + 边缘函数已加载')
 
@@ -112,7 +113,7 @@ async function handleEdge(req, res) {
     headers,
     body: body && body.length > 0 ? body : undefined,
   })
-  const response = await edgeOnRequest({ request, env: process.env })
+  const response = await (/^\/[ito]\//.test(new URL(request.url).pathname) ? assetOnRequest : edgeOnRequest)({ request, env: process.env })
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   res.end(Buffer.from(await response.arrayBuffer()))
 }
@@ -304,7 +305,7 @@ const apiServer = http.createServer((req, res) => {
     req.url = url.replace(/^\/api/, '') || '/'
     return nodeApp(req, res)
   }
-  if (url.startsWith('/image-records')) {
+  if (url.startsWith('/image-records') || /^\/[ito]\//.test(url)) {
     return handleEdge(req, res).catch((e) => {
       console.error('[dev] 边缘函数异常:', e)
       res.writeHead(500, { 'content-type': 'application/json' })

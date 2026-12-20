@@ -1,3 +1,5 @@
+import { assetId, primaryPath } from '../_assets.js'
+
 const PREFIX = 'image_'
 // 全量索引 key：保存所有记录的精简元数据（id/name/url/size/type/createdAt/width/height/deletedAt），
 // 读列表 = 1 次 KV get（快路径直接信任索引），替代旧的逐 key 全表扫描（list + N 次 get）
@@ -356,7 +358,7 @@ const CNB_PURGE_MAX_RECORDS = 20
 async function purgeExpired(records, env = null, cnbCleanup = false) {
   const now = Date.now()
   const expiredAll = records.filter(
-    (r) => r.deletedAt && now - r.deletedAt > SOFT_DELETE_TTL_MS,
+    (r) => !assetId.test(r.id) && r.deletedAt && now - r.deletedAt > SOFT_DELETE_TTL_MS,
   )
   if (expiredAll.length === 0) return records
   // 每轮只处理前 N 条。顺序：先删源文件（CNB + S3），全部成功的记录才删除记录体；
@@ -583,7 +585,7 @@ async function deleteCnbImgFiles(env, paths) {
   const all = Array.isArray(paths) ? paths : []
   const unique = [...new Set(all.filter((p) => typeof p === 'string' && isValidImgPath(p)))]
   const skipped = all.length - unique.length
-  if (!slug || !token || unique.length === 0) {
+  if (env?.CNB_ASSET_READ_MODE === 'private-api' || !slug || !token || unique.length === 0) {
     return { ok, failed: [...unique], skipped }
   }
 
@@ -778,6 +780,9 @@ function storageMarkerOf(recordUrl) {
 // 单条记录的源文件描述列表：{ kind: 'cnb'|'s3', key: 桶id|'cnb', path }
 //（s3 的 path 为完整标记路径 s3-{id}/{key}；cnb 的 path 为裸 imgPath）
 function recordSources(record) {
+  if (record?.managed?.assets) return Object.values(record.managed.assets)
+    .map((asset) => primaryPath(asset.source)).filter(Boolean)
+    .map((path) => ({ kind: 'cnb', key: 'cnb', path }))
   const out = []
   for (const u of [record?.url, record?.originalUrl, record?.thumbnailUrl]) {
     if (!u) continue

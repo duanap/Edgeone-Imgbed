@@ -29,6 +29,8 @@ import {
   writeSiteSettings,
   buildStorageBreakdown,
 } from './_lib.js'
+import { assetId, primaryPath, reservedProviderObject, usePrivateCnbApi } from '../_assets.js'
+import { backupRequest, manageBackupRequest, registryRequest } from './_managed.js'
 
 // 每条记录落盘的最简形状（拒绝非法/多余字段，宽高在此持久化）
 // 字段长度上限：索引条目直接包含这些字段，超长值会把索引推入分片膨胀
@@ -102,6 +104,15 @@ async function updateIndex(normalized) {
 export async function onRequest({ request, env }) {
   try {
     const url = new URL(request.url)
+    const kv = globalThis.IMG_RECORDS_KV ?? env?.IMG_RECORDS_KV
+    if (url.searchParams.get('registry') === '1') return await registryRequest(request, env, kv, upsertRecord)
+    if (url.searchParams.get('backup-sync') === '1') return await backupRequest(request, env, kv)
+    if (url.searchParams.get('backup-admin') === '1') {
+      if ((!env?.SITE_PASSWORD && !env?.ADMIN_PASSWORD) || !(await isAuthorized(request, env, 'admin'))) {
+        return json(401, '请先使用管理员身份登录', null, 401)
+      }
+      return await manageBackupRequest(request, env, kv)
+    }
 
     // 内部端点（node 函数读取桶配置文档）：不走用户登录态，用 x-internal-auth HMAC 互信
     // stats = 按桶聚合的累计上传统计（上传配额强制校验的数据源，随配置同取省一次往返）
@@ -123,7 +134,7 @@ export async function onRequest({ request, env }) {
       request.method !== 'GET' && url.searchParams.get('site-settings') === '1'
 
     const isAdminOp =
-      request.method === 'DELETE' ||
+      request.method === 'DELETE' || request.method === 'PUT' ||
       isStorageWrite ||
       isSettingsWrite ||
       url.searchParams.get('storage-write') === '1' ||
@@ -166,6 +177,9 @@ export async function onRequest({ request, env }) {
     // CNB 孤儿文件扫描：?cnb-assets=1（边缘函数按文件路由，子路径不会进入本文件，
     // 必须走基础路径 + 查询参数，与 ?stats=1 / ?trash=1 同模式）；只读不删
     if (request.method === 'GET' && url.searchParams.get('cnb-assets') === '1') {
+      if (usePrivateCnbApi(env)) {
+        return json(1, '专用私仓只允许通过图床目录管理，不扫描裸对象', null)
+      }
       const listed = await listCnbImgAssets(env)
       if (!listed.ok) {
         const msgs = {
@@ -186,7 +200,8 @@ export async function onRequest({ request, env }) {
           if (p) referenced.add(p)
         }
       }
-      const orphans = listed.assets.filter((asset) => !referenced.has(asset.path))
+      const orphans = listed.assets.filter((asset) => !referenced.has(asset.path) &&
+        !reservedProviderObject(primaryPath(asset.path)))
       return json(0, '获取成功', {
         scanned: listed.assets.length + listed.others,
         otherTypes: listed.others,
@@ -364,6 +379,7 @@ export async function onRequest({ request, env }) {
         // 先整体校验再落盘：避免部分写入后才因非法 ID 失败（旧逻辑会留下半批本体）
         for (const normalized of normalizedItems) {
           if (!safeIdOf(normalized.id)) return json(1, '无效的记录 ID', null, 400)
+          if (assetId.test(safeIdOf(normalized.id))) return json(1, '保留的永久图片记录 ID', null, 409)
         }
         await Promise.all(
           normalizedItems.map((normalized) =>
@@ -414,6 +430,7 @@ export async function onRequest({ request, env }) {
       }
       const safeId = safeIdOf(record.id)
       if (!safeId) return json(1, '无效的记录 ID', null, 400)
+      if (assetId.test(safeIdOf(record.id))) return json(1, '保留的永久图片记录 ID', null, 409)
       const saved = await upsertRecord(normalizeRecord(record))
       return json(0, '保存成功', { id: saved.id })
     }
@@ -429,6 +446,7 @@ export async function onRequest({ request, env }) {
         const key = recordKeyOf(safeIdOf(id))
         const record = await IMG_RECORDS_KV.get(key, { type: 'json' })
         if (!record) continue
+        if (record.managed && (!env?.SITE_PASSWORD && !env?.ADMIN_PASSWORD)) continue
         delete record.deletedAt
         await IMG_RECORDS_KV.put(key, JSON.stringify(record))
         ok++
@@ -470,6 +488,8 @@ export async function onRequest({ request, env }) {
         const key = keyOf(targets[0])
         const record = await IMG_RECORDS_KV.get(key, { type: 'json' })
         if (!record) return json(0, '已删除', null) // 幂等：重复删除不再 404
+        if (record.managed && (!env?.SITE_PASSWORD && !env?.ADMIN_PASSWORD)) return json(403, '请先设置管理权限', null, 403)
+        if (purge && record.managed) return json(409, '永久链接保留删除标记；请用已审核的维护流程清理副本', null, 409)
         if (purge) {
           // 先删源文件（CNB + S3），全部成功才删记录体；
           // 有失败则记录保留在回收站（deletedAt 保持），用户可重试彻底删除
@@ -520,6 +540,7 @@ export async function onRequest({ request, env }) {
         const key = keyOf(id)
         const record = await IMG_RECORDS_KV.get(key, { type: 'json' })
         if (!record) continue
+        if (record.managed && (purge || (!env?.SITE_PASSWORD && !env?.ADMIN_PASSWORD))) { fail++; continue }
         if (purge) {
           records.push(record)
           touched.push({ id: record.id, purge: true })
