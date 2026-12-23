@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { serviceOrigin } from '../../functions/_self-hosted.js'
 import { ALLOWED_MIMES, detectImageMime } from './_utils'
 
 export type ManagedFile = { kind: 'i' | 't' | 'o'; file: Express.Multer.File }
@@ -97,7 +98,7 @@ export async function registerUpload(input: {
   const privateSlug = process.env.CNB_ASSET_READ_MODE === 'private-api' ? (process.env.SLUG_IMG ?? '') : undefined
   const secret = process.env.IMAGE_REGISTRY_SECRET ?? ''
   if (!deps && secret.length < 32) throw new Error('启用永久链接前请在两端配置 IMAGE_REGISTRY_SECRET')
-  const registry = deps?.registry ?? configuredRegistry(base, secret)
+  const registry = deps?.registry ?? configuredRegistry(catalogBase(serviceOrigin(process.env)), secret)
   const registeredAt = (deps?.now ?? Date.now)()
   if (input.backend !== 'cnb' || input.files.length < 1 || input.files.length > 3 ||
       !input.files.some((item) => item.kind === 'i') ||

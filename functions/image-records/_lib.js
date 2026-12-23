@@ -1,4 +1,5 @@
 import { assetId, primaryPath } from '../_assets.js'
+import { serviceOrigin } from '../_self-hosted.js'
 
 const PREFIX = 'image_'
 // 全量索引 key：保存所有记录的精简元数据（id/name/url/size/type/createdAt/width/height/deletedAt），
@@ -861,7 +862,7 @@ async function deleteS3ViaNode(env, markerPaths) {
   const failed = []
   const all = Array.isArray(markerPaths) ? markerPaths : []
   if (all.length === 0) return { ok, failed }
-  const base = String(env?.BASE_IMG_URL || '').replace(/\/+$/, '')
+  const base = serviceOrigin(env)
   if (!base) return { ok, failed: [...all] }
   const chunks = []
   for (let i = 0; i < all.length; i += 100) chunks.push(all.slice(i, i + 100))
@@ -870,7 +871,7 @@ async function deleteS3ViaNode(env, markerPaths) {
     try {
       const resp = await Promise.race([
         fetch(`${base}/api/file/delete-internal`, {
-          method: 'POST',
+          method: 'POST', redirect: 'error',
           headers: {
             'content-type': 'application/json',
             'x-internal-auth': await internalAuthToken(env),

@@ -67,6 +67,7 @@ export interface SharedWindowStore {
 // Blob 存储单例（惰性创建；Store 不可用或操作失败时自动降级为纯内存限流）
 let sharedStore: Store | null | undefined
 function getSharedStore(): Store | null {
+  if (process.env.IMGBED_SELF_HOSTED === '1') return null
   if (sharedStore !== undefined) return sharedStore
   try {
     // strong 一致性：读后写可见，保证跨实例计数尽量准确

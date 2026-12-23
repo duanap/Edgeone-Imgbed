@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { serviceOrigin } from '../../functions/_self-hosted.js'
 import { deleteFromCnb, getInternalAuthSecret, pipeUpstreamImageResponse } from './_utils'
 import { s3DeleteObjects, s3GetObject, type S3Config } from './_s3'
 
@@ -143,11 +144,11 @@ async function fetchStorageContext(force = false): Promise<{ doc: StorageConfigD
   if (!force && configCache && Date.now() - configCache.at < CONFIG_CACHE_TTL_MS) {
     return configCache
   }
-  const base = (process.env.BASE_IMG_URL || '').replace(/\/$/, '')
+  const base = serviceOrigin(process.env)
   if (!base) return configCache
   try {
     const resp = await fetch(`${base}/image-records?storage-internal=1`, {
-      headers: { 'x-internal-auth': internalAuthToken() },
+      headers: { 'x-internal-auth': internalAuthToken() }, redirect: 'error',
       signal: AbortSignal.timeout(5000),
     })
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)

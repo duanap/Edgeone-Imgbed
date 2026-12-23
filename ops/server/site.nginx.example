@@ -1,0 +1,18 @@
+# Scope to the site's confirmed HTTPS vhost. Do not overwrite an existing shared vhost.
+# In the existing vhost's server block, after configuring its certificate:
+# server_name imgbed.example.invalid;
+# If using the trusted EdgeOne client-IP header, first restrict trust to the provider's
+# actual origin addresses; do not trust IP forwarding from general public traffic.
+
+client_max_body_size 76m;
+location / {
+    proxy_pass http://127.0.0.1:8789;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection "";
+    proxy_set_header X-Imgbed-Client-IP $remote_addr;
+    proxy_set_header EO-Client-IP "";
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header Forwarded "";
+    proxy_read_timeout 95s;
+}

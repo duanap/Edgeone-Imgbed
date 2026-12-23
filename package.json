@@ -11,6 +11,8 @@
     "dev:api": "node scripts/dev-server.mjs",
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
+    "build:standalone": "vite build && node scripts/build-standalone.mjs",
+    "start:standalone": "node ops/server/server.mjs",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "type-check:node": "tsc --noEmit -p tsconfig.node.json",
@@ -22,7 +24,7 @@
   "dependencies": {
     "@edgeone/pages-blob": "^0.0.18",
     "@tailwindcss/vite": "4.1.15",
-    "axios": "1.20.0",
+    "axios": "1.21.0",
     "express": "^5.1.0",
     "lucide-vue-next": "^0.554.0",
     "multer": "2.5.0",

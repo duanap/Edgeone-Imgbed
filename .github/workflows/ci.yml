@@ -49,6 +49,11 @@ jobs:
           node --test scripts/check-deploy-artifact.test.mjs scripts/finalize-makers-preview-artifact.test.mjs
           node scripts/check-deploy-artifact.mjs dist
 
+      - name: Standalone server smoke
+        run: |
+          node scripts/build-standalone.mjs
+          node --test ops/server/server.test.mjs
+
       - name: Local HTTP disaster drills
         run: |
           node scripts/local-disaster-drill.mjs
