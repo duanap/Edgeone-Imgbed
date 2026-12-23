@@ -1,0 +1,37 @@
+# CI only. No deployment, credentials, or external repository writes.
+main:
+  push:
+    - name: imgbed-ci
+      docker:
+        image: node:22-bookworm
+      stages:
+        - name: Install locked dependencies
+          script: |
+            set -eu
+            command -v python3 >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends python3)
+            corepack enable
+            pnpm install --frozen-lockfile
+        - name: Audit and static checks
+          script: |
+            set -eu
+            pnpm audit --registry https://registry.npmjs.org/
+            pnpm exec eslint .
+            pnpm run type-check
+            pnpm run type-check:node
+        - name: Unit tests
+          script: |
+            set -eu
+            pnpm test
+            python3 -m unittest discover -s ops/backup -p 'test_*.py'
+        - name: Build and guard artifacts
+          script: |
+            set -eu
+            pnpm run build-only
+            node --test scripts/check-deploy-artifact.test.mjs scripts/finalize-makers-preview-artifact.test.mjs
+            node scripts/check-deploy-artifact.mjs dist
+        - name: Isolated Web and PicGo disaster drills
+          script: |
+            set -eu
+            node scripts/local-disaster-drill.mjs
+            node scripts/local-disaster-drill.mjs --private-cnb --disk-standby
+            node scripts/local-disaster-drill.mjs --private-cnb --disk-standby --cloud-origin

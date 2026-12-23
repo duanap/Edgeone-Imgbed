@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master, feat/cnb-redundant-image-storage]
+    branches: [main, master]
   pull_request:
 
 jobs:
@@ -46,10 +46,11 @@ jobs:
 
       - name: Release artifact guard
         run: |
-          node --test scripts/check-deploy-artifact.test.mjs
+          node --test scripts/check-deploy-artifact.test.mjs scripts/finalize-makers-preview-artifact.test.mjs
           node scripts/check-deploy-artifact.mjs dist
 
       - name: Local HTTP disaster drills
         run: |
           node scripts/local-disaster-drill.mjs
-          node scripts/local-disaster-drill.mjs --private-cnb
+          node scripts/local-disaster-drill.mjs --private-cnb --disk-standby
+          node scripts/local-disaster-drill.mjs --private-cnb --disk-standby --cloud-origin
